@@ -1,4 +1,7 @@
-use std::ops::{Add, Mul};
+use std::{
+    fmt::Display,
+    ops::{Add, Mul},
+};
 
 use anyhow::{Error, anyhow};
 
@@ -8,44 +11,52 @@ pub enum PuterError {
     InvalidInstructionValue(usize),
     NoValueAtMemoryIndex(usize),
     NoValuesAtMemoryRange,
-    InvalidOpVals(Error),
+    InvalidParams(Error),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Operation {
-    Sum,
-    Mult,
+impl Display for PuterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for PuterError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instruction {
+    Sum(Params),
+    Mult(Params),
     EndProgram,
 }
 
-impl TryFrom<usize> for Operation {
+impl TryFrom<&[usize]> for Instruction {
     type Error = PuterError;
 
-    fn try_from(value: usize) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Operation::Sum),
-            2 => Ok(Operation::Mult),
-            99 => Ok(Operation::EndProgram),
-            _ => Err(PuterError::InvalidInstructionValue(value)),
+    fn try_from(vals: &[usize]) -> Result<Self, Self::Error> {
+        let instr_type_val = vals[0];
+        match instr_type_val {
+            1 => {
+                let op_vals = Params::try_from(&vals[1..])?;
+                Ok(Instruction::Sum(op_vals))
+            }
+            2 => {
+                let op_vals = Params::try_from(&vals[1..])?;
+                Ok(Instruction::Mult(op_vals))
+            }
+            99 => Ok(Instruction::EndProgram),
+            _ => Err(PuterError::InvalidInstructionValue(instr_type_val)),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Instruction {
-    Sum(OpVals),
-    Mult(OpVals),
-    EndProgram,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OpVals {
+pub struct Params {
     pub val_1: usize,
     pub val_2: usize,
     pub target_pos: usize,
 }
 
-impl TryFrom<&[usize]> for OpVals {
+impl TryFrom<&[usize]> for Params {
     type Error = PuterError;
 
     fn try_from(values: &[usize]) -> Result<Self, Self::Error> {
@@ -55,8 +66,8 @@ impl TryFrom<&[usize]> for OpVals {
                 val_2: *val_2,
                 target_pos: *target_pos,
             }),
-            _ => Err(PuterError::InvalidOpVals(anyhow!(
-                "could not create OpVals from {values:?}"
+            _ => Err(PuterError::InvalidParams(anyhow!(
+                "could not create Params from {values:?}"
             ))),
         }
     }
@@ -65,41 +76,63 @@ impl TryFrom<&[usize]> for OpVals {
 #[derive(Debug)]
 pub struct Executor {
     pub memory: Vec<usize>,
+    instruction_pointer: usize,
 }
 
 impl Executor {
+    pub fn new(mem_vals: Vec<usize>) -> Executor {
+        Self {
+            memory: mem_vals,
+            instruction_pointer: 0,
+        }
+    }
+
     pub fn read_instruction_at(
         &self,
         instruction_index: usize,
-        instruction_len: usize,
-    ) -> Result<Instruction, PuterError> {
-        let op_num = self
+    ) -> Result<(Instruction, usize), PuterError> {
+        let instr_num = self
             .memory
             .get(instruction_index)
             .ok_or(PuterError::NoValueAtMemoryIndex(instruction_index))?;
-        let op = Operation::try_from(*op_num)?;
-        Ok(match op {
-            add_or_mult @ (Operation::Sum | Operation::Mult) => {
-                let indices = self
-                    .read_values_at(instruction_index + 1, instruction_index + instruction_len)?;
 
-                let vals = self.read_values_at(indices[0], indices[1] + 1)?;
-
-                let op_vals = OpVals::try_from(vec![vals[0], vals[1], indices[2]].as_slice())?;
-                match add_or_mult {
-                    Operation::Sum => Instruction::Sum(op_vals),
-                    Operation::Mult => Instruction::Mult(op_vals),
-                    _ => unreachable!(),
-                }
+        let mut next_instruction_pointer = 0;
+        let instr_vals = match instr_num {
+            1 | 2 => {
+                next_instruction_pointer += instruction_index + 4;
+                self.read_values_at(instruction_index, instruction_index + 4)?
             }
-            Operation::EndProgram => Instruction::EndProgram,
-        })
+            99 => return Ok((Instruction::EndProgram, instruction_index + 1)),
+            _ => unreachable!(),
+        };
+
+        match Instruction::try_from(instr_vals.as_slice()) {
+            Ok(i) => Ok((i, next_instruction_pointer)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn set_value_at(&mut self, pos: usize, val: usize) -> Result<(), PuterError> {
+        let mem_val = self
+            .memory
+            .get_mut(pos)
+            .ok_or(PuterError::NoValueAtMemoryIndex(pos))?;
+        *mem_val = val;
+        Ok(())
     }
 
     pub fn apply_instruction(&mut self, instr: Instruction) -> Result<(), PuterError> {
         let (new_val, target_pos) = match instr {
-            Instruction::Sum(op_vals) => (op_vals.val_1.add(op_vals.val_2), op_vals.target_pos),
-            Instruction::Mult(op_vals) => (op_vals.val_1.mul(op_vals.val_2), op_vals.target_pos),
+            Instruction::Sum(op_vals) => {
+                let val_1 = self.read_value_at(op_vals.val_1)?;
+                let val_2 = self.read_value_at(op_vals.val_2)?;
+                (val_1.add(val_2), op_vals.target_pos)
+            }
+            Instruction::Mult(op_vals) => {
+                let val_1 = self.read_value_at(op_vals.val_1)?;
+                let val_2 = self.read_value_at(op_vals.val_2)?;
+                (val_1.mul(val_2), op_vals.target_pos)
+            }
             Instruction::EndProgram => return Ok(()),
         };
 
@@ -113,7 +146,16 @@ impl Executor {
         Ok(())
     }
 
-    fn read_value_at(&self, index: usize) -> Result<usize, PuterError> {
+    pub fn read_and_apply_instrution(
+        &mut self,
+        instruction_index: usize,
+    ) -> Result<usize, PuterError> {
+        let (instr, next_pos) = self.read_instruction_at(instruction_index)?;
+        self.apply_instruction(instr)?;
+        Ok(next_pos)
+    }
+
+    pub fn read_value_at(&self, index: usize) -> Result<usize, PuterError> {
         Ok(self
             .memory
             .get(index)
@@ -121,12 +163,28 @@ impl Executor {
             .ok_or(PuterError::NoValuesAtMemoryRange))?
     }
 
-    fn read_values_at(&self, begin: usize, end: usize) -> Result<Vec<usize>, PuterError> {
+    pub fn read_values_at(&self, begin: usize, end: usize) -> Result<Vec<usize>, PuterError> {
         Ok((begin..end)
             .into_iter()
             .map(|i| self.memory.get(i).copied())
             .collect::<Option<_>>()
             .ok_or(PuterError::NoValuesAtMemoryRange))?
+    }
+
+    pub fn run_until_end(&mut self, start_pos: usize) -> Result<(), PuterError> {
+        self.instruction_pointer = start_pos;
+        while self.instruction_pointer <= self.memory.len() {
+            let (instr, next_pos) = self.read_instruction_at(self.instruction_pointer)?;
+
+            if let Instruction::EndProgram = instr {
+                return Ok(());
+            }
+
+            self.apply_instruction(instr)?;
+            self.instruction_pointer = next_pos;
+        }
+
+        unreachable!()
     }
 }
 
@@ -134,26 +192,26 @@ impl Executor {
 mod test {
     use super::*;
 
-    const INSTR_1: Instruction = Instruction::Sum(OpVals {
-        val_1: 30,
-        val_2: 40,
+    const INSTR_1: Instruction = Instruction::Sum(Params {
+        val_1: 9,
+        val_2: 10,
         target_pos: 3,
     });
 
     fn simple_exec() -> Executor {
-        Executor { memory: vec![1] }
+        Executor::new(vec![0, 0, 2, 3])
     }
 
     fn full_exec() -> Executor {
-        Executor {
-            memory: vec![1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50],
-        }
+        Executor::new(vec![1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50])
     }
+
+    const FULL_EXEC_OUTPUT: [usize; 12] = [3500, 9, 10, 70, 2, 3, 11, 0, 99, 30, 40, 50];
 
     #[test]
     fn test_execute_add() {
         let mut exec = simple_exec();
-        let op_vals = OpVals {
+        let op_vals = Params {
             val_1: 2,
             val_2: 3,
             target_pos: 0,
@@ -178,15 +236,22 @@ mod test {
     fn test_read_and_apply_instruction() {
         let mut exec = full_exec();
 
-        let instr_1 = exec
-            .read_instruction_at(0, 4)
-            .expect("expected instruction");
+        let (instr_1, next_pos) = exec.read_instruction_at(0).expect("expected instruction");
         assert_eq!(instr_1, INSTR_1);
+        assert_eq!(next_pos, 4);
 
         exec.apply_instruction(instr_1)
             .expect("expected apply success");
 
         let new_val = exec.read_value_at(3).expect("couldn't get new val");
         assert_eq!(new_val, 70);
+    }
+
+    #[test]
+    fn test_run_until_end() {
+        let mut exec = full_exec();
+        exec.run_until_end(0).expect("puter should run");
+
+        assert_eq!(exec.memory, FULL_EXEC_OUTPUT);
     }
 }

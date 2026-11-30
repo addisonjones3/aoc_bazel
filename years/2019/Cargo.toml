@@ -7,5 +7,6 @@ edition = "2024"
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 hack = { workspace = true }
+iddqd.workspace = true
 nom = { workspace = true }
 runfiles = { workspace = true }

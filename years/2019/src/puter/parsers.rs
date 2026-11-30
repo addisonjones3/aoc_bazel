@@ -6,7 +6,7 @@ use nom::{
 
 pub fn parse_executor(input: &str) -> IResult<&str, Executor> {
     separated_list1(tag(","), parse_usize)
-        .map(|memory| Executor { memory })
+        .map(Executor::new)
         .parse(input)
 }
 

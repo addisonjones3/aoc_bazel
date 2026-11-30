@@ -16,6 +16,7 @@ rust_library(
         "//hack",
         "@crates//:anyhow",
         "@crates//:clap",
+        "@crates//:iddqd",
         "@crates//:nom",
     ],
 )

@@ -315,6 +315,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hack",
+ "iddqd",
  "nom",
  "runfiles",
 ]
