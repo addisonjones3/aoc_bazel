@@ -1,7 +1,4 @@
-use std::collections::{
-    HashMap, HashSet,
-    hash_map::Entry::{Occupied, Vacant},
-};
+use std::collections::HashSet;
 
 use anyhow::{Error, anyhow};
 use nom::{
@@ -14,8 +11,8 @@ use nom::{
 
 #[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Coord {
-    x: i32,
-    y: i32,
+    pub x: i32,
+    pub y: i32,
 }
 
 impl Coord {
@@ -24,80 +21,65 @@ impl Coord {
     }
 }
 
-// impl IdHashItem for Coord {
-//     type Key<'a> = (&'a i32, &'a i32);
-
-//     fn key(&self) -> Self::Key<'_> {
-//         (&self.x, &self.y)
-//     }
-
-//     id_upcast!();
-// }
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wire {
     pub coords: HashSet<Coord>,
     pub runs: Vec<Run>,
+    pub end: (i32, i32),
 }
 
 impl Wire {
     pub fn new(runs: Vec<Run>) -> Self {
-        Self {
-            runs,
-            coords: HashSet::new(),
-        }
-    }
-}
+        let mut coords = HashSet::new();
+        let mut last_coord: Coord = Coord { x: 0, y: 0 };
 
-pub struct WireMap {
-    map: HashMap<Coord, usize>,
-}
-
-impl WireMap {
-    pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-        }
-    }
-
-    pub fn map_wire(&mut self, wire: &Wire) -> Result<(i32, i32), Error> {
-        let mut map_x: i32 = 0;
-        let mut map_y: i32 = 0;
-
-        for run in wire.runs.iter() {
-            run.coords(map_x, map_y)
+        for run in runs.iter() {
+            run.coords_from_coord(last_coord)
                 .iter()
                 .map(|c| {
-                    match self.map.entry(*c) {
-                        Occupied(mut c_found) => {
-                            *c_found.get_mut() += 1;
-                            eprintln!("intersection at {c:?}");
-                        }
-                        Vacant(c_vac) => {
-                            c_vac.insert(1);
-                        }
-                    };
-                    match run {
-                        Run::Up(_) => map_y += 1,
-                        Run::Down(_) => map_y -= 1,
-                        Run::Left(_) => map_x -= 1,
-                        Run::Right(_) => map_x += 1,
-                    }
+                    coords.insert(*c);
+                    last_coord = *c;
                 })
                 .collect()
         }
 
-        Ok((map_x, map_y))
+        Self {
+            runs,
+            coords,
+            end: (last_coord.x, last_coord.y),
+        }
+    }
+
+    pub fn interset(&self, other: &Wire) -> Vec<Coord> {
+        self.coords.intersection(&other.coords).copied().collect()
+    }
+
+    // pub fn distance_to_coord(&self, coord: Coord) -> Result<usize, Error> {
+    pub fn distance_to_coord(&self, coord: &Coord) -> Result<usize, Error> {
+        let mut dist: usize = 0;
+        let mut last_coord: Coord = Coord { x: 0, y: 0 };
+
+        for run in self.runs.iter() {
+            if run
+                .coords_from_coord(last_coord)
+                .iter()
+                .find(|c| {
+                    dist += 1;
+                    last_coord = **c;
+                    // **c == coord
+                    *c == coord
+                })
+                .is_some()
+            {
+                return Ok(dist);
+            }
+        }
+
+        Err(anyhow!("coord {coord:?} not on wire"))
     }
 }
 
-impl Default for WireMap {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
     Up(usize),
     Down(usize),
@@ -125,7 +107,7 @@ impl TryFrom<&str> for Run {
 }
 
 impl Run {
-    pub fn coords(&self, start_x: i32, start_y: i32) -> Vec<Coord> {
+    pub fn coords_from_coord(&self, from_coord: Coord) -> Vec<Coord> {
         let ((dx, dy), len): ((i32, i32), usize) = match self {
             Run::Up(len) => ((0, 1), *len),
             Run::Down(len) => ((0, -1), *len),
@@ -134,12 +116,38 @@ impl Run {
         };
 
         (1..=len as i32)
-            .map(|i| Coord::new(start_x + dx * i, start_y + dy * i))
+            .map(|i| Coord::new(from_coord.x + dx * i, from_coord.y + dy * i))
             .collect()
     }
 }
 
-fn parse_wires(input: &str) -> IResult<&str, Vec<Wire>> {
+pub fn manhattan_distance(x: i32, y: i32, coord: &Coord) -> usize {
+    (coord.x.abs_diff(x) + coord.y.abs_diff(y)) as usize
+}
+
+pub fn closest_coord(x: i32, y: i32, coords: &[Coord]) -> Option<&Coord> {
+    coords
+        .iter()
+        .min_by_key(|&coord| manhattan_distance(x, y, coord))
+}
+
+pub fn lowest_intersection_wire_distance(wire1: &Wire, wire2: &Wire) -> Result<usize, Error> {
+    let intersections = wire1.interset(wire2);
+
+    let lowest_dist: usize = 999_999;
+
+    intersections.iter().try_fold(lowest_dist, |acc, coord| {
+        let wire1_dist = wire1.distance_to_coord(coord)?;
+        let wire2_dist = wire2.distance_to_coord(coord)?;
+        if wire1_dist + wire2_dist < acc {
+            Ok(wire1_dist + wire2_dist)
+        } else {
+            Ok(acc)
+        }
+    })
+}
+
+pub fn parse_wires(input: &str) -> IResult<&str, Vec<Wire>> {
     separated_list0(line_ending, parse_runs)
         .map(|run_lines| run_lines.into_iter().map(Wire::new).collect())
         .parse(input)
@@ -182,39 +190,61 @@ U7,R6,D4,L4";
 
     #[test]
     fn test_run_wire() {
-        let mut map = WireMap::new();
         let w = Wire::new(vec![Run::Right(8)]);
-        let got = map.map_wire(&w).expect("couldn't map wire");
-        assert_eq!(got, (8, 0));
+        assert_eq!(w.end, (8, 0));
     }
 
     #[test]
     fn test_run_full_wire() {
-        let mut map = WireMap::new();
         let (_, got_w) = parse_wires(BASIC_RUN_STR).expect("should parse single wire");
-        let got = map.map_wire(&got_w[0]).expect("couldn't map wire");
-        assert_eq!(got, (3, 2));
+        assert_eq!(got_w[0].end, (3, 2));
+    }
+
+    #[test]
+    fn test_wire_dist() {
+        let (_, got_w) = parse_wires(BASIC_RUN_STR).expect("should parse single wire");
+        let dist = got_w[0]
+            .distance_to_coord(&Coord { x: 3, y: 3 })
+            .expect("should be on wire");
+        assert_eq!(dist, 20);
+    }
+
+    #[test]
+    fn test_lowest_wire_dist() {
+        let (_, got_wires) = parse_wires(BASIC_WIRES_STR).expect("should parse single wire");
+        let dist = lowest_intersection_wire_distance(&got_wires[0], &got_wires[1])
+            .expect("should get dist");
+
+        assert_eq!(dist, 30);
     }
 
     #[test]
     fn test_run_all_wires() {
-        let mut map = WireMap::new();
         let expected_ends = [(3, 2), (2, 3)];
         let (_, got_wires) = parse_wires(BASIC_WIRES_STR).expect("should parse single wire");
-        for (i, wire) in got_wires.iter().enumerate() {
-            let got = map.map_wire(wire).expect("couldn't map wire");
-            assert_eq!(got, expected_ends[i]);
-        }
 
-        let intersections: Vec<Coord> = map
-            .map
-            .iter()
-            .filter_map(|(c, i)| match i > &1 {
-                true => Some(*c),
-                false => None,
-            })
+        assert_eq!([got_wires[0].end, got_wires[1].end], expected_ends);
+    }
+
+    #[test]
+    fn test_wire_intersections() {
+        let expected_intersection = [Coord { x: 3, y: 3 }, Coord { x: 6, y: 5 }];
+        let (_, got_wires) = parse_wires(BASIC_WIRES_STR).expect("should parse single wire");
+
+        let got_intersection: Vec<Coord> = got_wires[0]
+            .coords
+            .intersection(&got_wires[1].coords)
+            .copied()
             .collect();
-        eprintln!("{intersections:?}");
-        panic!()
+        assert_eq!(expected_intersection, got_intersection.as_slice());
+    }
+
+    #[test]
+    fn test_min_manhattan_dist() {
+        let (_, got_wires) = parse_wires(BASIC_WIRES_STR).expect("should parse single wire");
+
+        let got_intersection = got_wires[0].interset(&got_wires[1]);
+        let got_coord = closest_coord(0, 0, &got_intersection).expect("should return some coord");
+        assert_eq!(6, manhattan_distance(0, 0, got_coord));
     }
 }
