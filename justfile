@@ -12,8 +12,12 @@ rustc +ARGS:
 gazelle:
 	bazel run //:gazelle
 
-test +ARGS:
-	bazel test {{ARGS}}
+test year test_name:
+	bazel test //years/{{year}}:rust_{{year}}_lib_test \
+		--test_arg={{test_name}} \
+		--test_arg=--nocapture \
+		--test_output=all
+
 
 generate-rust-project:
 	bazel run @rules_rust//tools/rust_analyzer:gen_rust_project

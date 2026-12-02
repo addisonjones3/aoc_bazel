@@ -12,6 +12,7 @@ pub enum PuterError {
     NoValueAtMemoryIndex(usize),
     NoValuesAtMemoryRange,
     InvalidParams(Error),
+    InputProvidedButNotFirstInstruction,
 }
 
 impl Display for PuterError {
@@ -26,6 +27,8 @@ impl std::error::Error for PuterError {}
 pub enum Instruction {
     Sum(Params),
     Mult(Params),
+    Input(usize),
+    Ouput(usize),
     EndProgram,
 }
 
@@ -134,6 +137,7 @@ impl Executor {
                 (val_1.mul(val_2), op_vals.target_pos)
             }
             Instruction::EndProgram => return Ok(()),
+            _ => todo!(),
         };
 
         let target_val = self
@@ -171,8 +175,23 @@ impl Executor {
             .ok_or(PuterError::NoValuesAtMemoryRange))?
     }
 
-    pub fn run_until_end(&mut self, start_pos: usize) -> Result<(), PuterError> {
+    pub fn run_until_end(
+        &mut self,
+        start_pos: usize,
+        input: Option<usize>,
+    ) -> Result<(), PuterError> {
         self.instruction_pointer = start_pos;
+
+        if let Some(i) = input {
+            let (instr, next_pos) = self.read_instruction_at(self.instruction_pointer)?;
+            if let Instruction::Input(target_pos) = instr {
+                self.set_value_at(target_pos, i)?;
+            } else {
+                return Err(PuterError::InputProvidedButNotFirstInstruction);
+            }
+            self.instruction_pointer = next_pos;
+        }
+
         while self.instruction_pointer <= self.memory.len() {
             let (instr, next_pos) = self.read_instruction_at(self.instruction_pointer)?;
 
@@ -250,7 +269,7 @@ mod test {
     #[test]
     fn test_run_until_end() {
         let mut exec = full_exec();
-        exec.run_until_end(0).expect("puter should run");
+        exec.run_until_end(0, None).expect("puter should run");
 
         assert_eq!(exec.memory, FULL_EXEC_OUTPUT);
     }

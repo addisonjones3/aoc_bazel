@@ -74,7 +74,7 @@ impl ColorTrack {
             .try_fold(0_usize, |acc, &[from, to]| {
                 let dist = self
                     .distance(from, to)
-                    .ok_or(anyhow!("could not get dist"))?;
+                    .ok_or(anyhow!("could not get distance"))?;
                 Ok(acc + dist as usize)
             })
     }
@@ -91,8 +91,6 @@ impl ColorTrack {
 
             curr_color = next_farthest_color;
             new_prog.extend(repeat_n(next_farthest_color, count));
-
-            eprintln!("new {color_counts:?}");
         }
 
         new_prog

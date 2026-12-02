@@ -29,6 +29,12 @@ local_path_override(
     path = "../rules_aoc",
 )
 
+# git_override(
+#     module_name = "rules_aoc",
+#     branch = "main",
+#     remote = "https://github.com/addisonjones3/rules_aoc",
+# )
+
 toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
 toolchains.toolchain(
     edition = "2024",
@@ -67,6 +73,7 @@ aoc_input.input_hub(
     use_years = [
         2019,
         2023,
+        2026,
     ],
 )
 use_repo(aoc_input, "aoc_files")

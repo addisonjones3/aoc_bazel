@@ -4,6 +4,7 @@ members = [
     "years/2019",
     "years/2023",
     "years/2025",
+    "years/2026",
 ]
 resolver = "3"
 
@@ -15,6 +16,7 @@ nom = "8.0.0"
 nom_locate = "5.0.0"
 num = "0.4.3"
 runfiles = "0.3.0"
+itertools = "0.15.0"
 
 [workspace.dependencies.hack]
 version = "0.1.0"
