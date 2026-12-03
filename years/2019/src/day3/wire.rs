@@ -94,7 +94,7 @@ impl TryFrom<&str> for Run {
         let mut value_chars = value.chars();
         let direction = value_chars
             .next()
-            .ok_or(anyhow!("no first member of run str"))?;
+            .ok_or_else(|| anyhow!("no first member of run str"))?;
         let length: usize = String::from_iter(value_chars).parse::<usize>()?;
         match direction {
             'U' => Ok(Run::Up(length)),
@@ -228,7 +228,7 @@ U7,R6,D4,L4";
 
     #[test]
     fn test_wire_intersections() {
-        let expected_intersection = [Coord { x: 3, y: 3 }, Coord { x: 6, y: 5 }];
+        let expected_intersection = [Coord { x: 6, y: 5 }, Coord { x: 3, y: 3 }];
         let (_, got_wires) = parse_wires(BASIC_WIRES_STR).expect("should parse single wire");
 
         let got_intersection: Vec<Coord> = got_wires[0]

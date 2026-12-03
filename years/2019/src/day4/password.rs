@@ -22,9 +22,8 @@ pub fn count_passwords_from_range(from: u32, to: u32, needs_pair: bool) -> u32 {
     let mut count_passwords = 0;
 
     while digits != to_digits {
-        let mut is_ascending = true;
         let mut has_dupe = false;
-        let mut too_many_dupes = false;
+        let too_many_dupes = false;
         let mut peek_digits = digits.iter().peekable();
         if let Some(mut last) = peek_digits.next() {
             loop {

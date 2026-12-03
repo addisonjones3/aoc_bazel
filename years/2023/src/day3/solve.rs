@@ -10,7 +10,6 @@ use crate::{
 pub const DAY3_SOLVER: Solver = Solver { part1, part2 };
 
 pub fn part1(input: &str) -> Result<String, Error> {
-    let mut token_map: HashMap<(usize, u32), &Token> = Default::default();
     let tokens: Vec<Token> = input
         .lines()
         .map(|line| {
@@ -25,16 +24,10 @@ pub fn part1(input: &str) -> Result<String, Error> {
 
     eprintln!("{tokens:?}");
     let a: HashMap<u32, HashMap<Kind, Vec<Token>>> = HashMap::default();
-    // for token in tokens {
-    //     a.entry(token.row)
-    //         .or_insert_with_key(|_| HashMap::default())
-    //         .entry(token.kind)
-    //         .or_insert_with_key(|_| Vec::default());
-    // }
 
     Ok(format!("{a:?}"))
 }
 
-pub fn part2(input: &str) -> Result<String, Error> {
+pub fn part2(_input: &str) -> Result<String, Error> {
     todo!()
 }

@@ -1,4 +1,4 @@
-use crate::puter::program::Executor;
+use crate::puter::executor::Executor;
 use nom::{
     IResult, Parser, bytes::complete::tag, character::complete::usize as parse_usize,
     multi::separated_list1,
@@ -6,7 +6,7 @@ use nom::{
 
 pub fn parse_executor(input: &str) -> IResult<&str, Executor> {
     separated_list1(tag(","), parse_usize)
-        .map(Executor::new)
+        .map(|nums| Executor::new(nums, None))
         .parse(input)
 }
 

@@ -67,14 +67,14 @@ impl ColorTrack {
         let (first_color, _) = self
             .pattern
             .first_key_value()
-            .ok_or(anyhow!("no first entry in pattern"))?;
+            .ok_or_else(|| anyhow!("no first entry in pattern"))?;
         program.insert(0, *first_color);
         program
             .array_windows::<2>()
             .try_fold(0_usize, |acc, &[from, to]| {
                 let dist = self
                     .distance(from, to)
-                    .ok_or(anyhow!("could not get distance"))?;
+                    .ok_or_else(|| anyhow!("could not get distance"))?;
                 Ok(acc + dist as usize)
             })
     }

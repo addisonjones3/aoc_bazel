@@ -8,6 +8,4 @@ anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 iddqd = { workspace = true }
 nom = { workspace = true }
-nom_locate = { workspace = true }
-num = { workspace = true }
 runfiles = { workspace = true }

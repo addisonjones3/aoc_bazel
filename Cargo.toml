@@ -17,7 +17,11 @@ nom_locate = "5.0.0"
 num = "0.4.3"
 runfiles = "0.3.0"
 itertools = "0.15.0"
+rstest = "0.29.1"
 
 [workspace.dependencies.hack]
 version = "0.1.0"
 path = "hack"
+
+[workspace.lints.clippy]
+or_fun_call = "warn"

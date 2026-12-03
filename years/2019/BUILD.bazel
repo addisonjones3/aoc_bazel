@@ -18,6 +18,7 @@ rust_library(
         "@crates//:clap",
         "@crates//:iddqd",
         "@crates//:nom",
+        "@crates//:rstest",
     ],
 )
 

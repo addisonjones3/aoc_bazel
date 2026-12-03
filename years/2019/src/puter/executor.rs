@@ -1,27 +1,6 @@
-use std::{
-    fmt::Display,
-    ops::{Add, Mul},
-};
-
-use anyhow::{Error, anyhow};
-
-#[derive(Debug)]
-pub enum PuterError {
-    BadInstructionRead(Error),
-    InvalidInstructionValue(usize),
-    NoValueAtMemoryIndex(usize),
-    NoValuesAtMemoryRange,
-    InvalidParams(Error),
-    InputProvidedButNotFirstInstruction,
-}
-
-impl Display for PuterError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for PuterError {}
+use crate::puter::PuterError;
+use anyhow::anyhow;
+use std::ops::{Add, Mul};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Instruction {
@@ -80,13 +59,17 @@ impl TryFrom<&[usize]> for Params {
 pub struct Executor {
     pub memory: Vec<usize>,
     instruction_pointer: usize,
+    input: Option<i32>,
+    output: Option<i32>,
 }
 
 impl Executor {
-    pub fn new(mem_vals: Vec<usize>) -> Executor {
+    pub fn new(mem_vals: Vec<usize>, input: Option<i32>) -> Executor {
         Self {
             memory: mem_vals,
             instruction_pointer: 0,
+            input,
+            output: None,
         }
     }
 
@@ -218,11 +201,11 @@ mod test {
     });
 
     fn simple_exec() -> Executor {
-        Executor::new(vec![0, 0, 2, 3])
+        Executor::new(vec![0, 0, 2, 3], None)
     }
 
     fn full_exec() -> Executor {
-        Executor::new(vec![1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50])
+        Executor::new(vec![1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50], None)
     }
 
     const FULL_EXEC_OUTPUT: [usize; 12] = [3500, 9, 10, 70, 2, 3, 11, 0, 99, 30, 40, 50];
