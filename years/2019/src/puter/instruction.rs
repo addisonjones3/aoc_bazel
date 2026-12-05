@@ -14,7 +14,7 @@ pub enum InstructionError {
     InputProvidedButNotFirstInstruction,
     TooFewParamsForOpCode,
     InvalidParamCountForOpKind,
-    InvalidPositionalParam,
+    InvalidPositionalParam(i32),
 }
 
 impl std::error::Error for InstructionError {}
@@ -109,7 +109,7 @@ impl Param {
                 if *i == 0_i32 {
                     return Ok(0);
                 }
-                Err(InstructionError::InvalidPositionalParam)
+                Ok(*i as usize)
             }
         }
     }
@@ -166,9 +166,15 @@ impl BinaryDestKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnaryDestKind {
+pub enum BinaryKind {
     JumpIfTrue,
     JumpIfFalse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryDestKind {
+    // JumpIfTrue,
+    // JumpIfFalse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +192,7 @@ pub enum EmptyKind {
 pub enum OpKind {
     Unary(UnaryKind),
     UnaryDest(UnaryDestKind),
+    Binary(BinaryKind),
     BinaryDest(BinaryDestKind),
     Empty(EmptyKind),
 }
@@ -194,6 +201,7 @@ impl OpKind {
     pub const fn arity(&self) -> usize {
         match self {
             OpKind::BinaryDest(_) => 3,
+            OpKind::Binary(_) => 2,
             OpKind::UnaryDest(_) => 2,
             OpKind::Unary(_) => 1,
             OpKind::Empty(_) => 0,
@@ -211,8 +219,8 @@ impl TryFrom<&u32> for OpKind {
             2 => Ok(Self::BinaryDest(BinaryDestKind::Multiply)),
             3 => Ok(Self::Unary(UnaryKind::SetInput)),
             4 => Ok(Self::Unary(UnaryKind::Output)),
-            5 => Ok(Self::UnaryDest(UnaryDestKind::JumpIfTrue)),
-            6 => Ok(Self::UnaryDest(UnaryDestKind::JumpIfFalse)),
+            5 => Ok(Self::Binary(BinaryKind::JumpIfTrue)),
+            6 => Ok(Self::Binary(BinaryKind::JumpIfFalse)),
             7 => Ok(Self::BinaryDest(BinaryDestKind::LessThan)),
             8 => Ok(Self::BinaryDest(BinaryDestKind::Equals)),
             99 => Ok(Self::Empty(EmptyKind::EndProgram)),
@@ -232,6 +240,10 @@ pub enum InstructionData {
         value: Param,
         dest_reg: usize,
     },
+    Binary {
+        op: BinaryKind,
+        values: [Param; 2],
+    },
     BinaryDest {
         op: BinaryDestKind,
         values: [Param; 2],
@@ -248,6 +260,7 @@ impl InstructionData {
             InstructionData::Unary { op, .. } => OpKind::Unary(*op),
             InstructionData::UnaryDest { op, .. } => OpKind::UnaryDest(*op),
             InstructionData::BinaryDest { op, .. } => OpKind::BinaryDest(*op),
+            InstructionData::Binary { op, .. } => OpKind::Binary(*op),
             InstructionData::Empty { op } => OpKind::Empty(*op),
         }
     }
@@ -262,6 +275,10 @@ impl TryFrom<(OpKind, &[Param])> for InstructionData {
                 op,
                 values: [*p1, *p2],
                 dest_reg: dest_param.address()?,
+            }),
+            (OpKind::Binary(op), [p1, p2]) => Ok(InstructionData::Binary {
+                op,
+                values: [*p1, *p2],
             }),
             (OpKind::UnaryDest(op), [p1, dest_param]) => Ok(InstructionData::UnaryDest {
                 op,

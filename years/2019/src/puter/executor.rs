@@ -1,7 +1,7 @@
 use crate::puter::{
     PuterError,
     instruction::{
-        EmptyKind, Instruction, InstructionData, OpCode, OpKind, Param, UnaryDestKind, UnaryKind,
+        BinaryKind, EmptyKind, Instruction, InstructionData, OpCode, OpKind, Param, UnaryKind,
         param_kinds_from,
     },
     memory::Memory,
@@ -112,40 +112,36 @@ impl Executor {
 
     pub fn apply_id(&mut self, id: InstructionData) -> Result<(), PuterError> {
         match id {
-            InstructionData::Unary { op, value } => {
-                let i = match value {
-                    Param::Positional(i) => i,
-                    Param::Immediate(i) => {
-                        u32::try_from(i).map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?
-                    }
-                };
+            InstructionData::Unary { op, value } => match op {
+                UnaryKind::SetInput => {
+                    let input = self
+                        .input
+                        .ok_or_else(|| PuterError::InputInstructionReceivedWithoutInput)?;
 
-                let input = self
-                    .input
-                    .ok_or_else(|| PuterError::InputInstructionReceivedWithoutInput)?;
-                match op {
-                    UnaryKind::SetInput => {
-                        self.memory.set_value_at(i as usize, input)?;
-                        self.advance_instruction_addr(id.kind().arity() + 1)?
-                    }
-                    UnaryKind::Output => {
-                        let val = self.memory.read_value_at(i as usize)?;
-                        self.output = Some(val);
-                        self.advance_instruction_addr(id.kind().arity() + 1)?
-                    }
+                    let i = match value {
+                        Param::Positional(i) => i,
+                        Param::Immediate(i) => u32::try_from(i)
+                            .map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?,
+                    };
+                    self.memory.set_value_at(i as usize, input)?;
+                    self.advance_instruction_addr(id.kind().arity() + 1)?
                 }
-            }
-            InstructionData::UnaryDest {
-                op,
-                value,
-                dest_reg,
-            } => {
-                let v1 = self.memory.resolve(value)?;
+                UnaryKind::Output => {
+                    let val = self.memory.resolve(value)?;
+                    self.output = Some(val);
+                    self.advance_instruction_addr(id.kind().arity() + 1)?
+                }
+            },
+            InstructionData::Binary { op, values } => {
+                let v1 = self.memory.resolve(values[0])?;
+                let v2 = self.memory.resolve(values[1])?;
+                let v2 =
+                    usize::try_from(v2).map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?;
                 let should_jump = v1.ne(&0);
                 match (should_jump, op) {
-                    (true, UnaryDestKind::JumpIfTrue) => self.set_instruction_addr(dest_reg)?,
-                    (false, UnaryDestKind::JumpIfFalse) => self.set_instruction_addr(dest_reg)?,
-                    _ => {}
+                    (true, BinaryKind::JumpIfTrue) => self.set_instruction_addr(v2)?,
+                    (false, BinaryKind::JumpIfFalse) => self.set_instruction_addr(v2)?,
+                    _ => self.advance_instruction_addr(id.kind().arity() + 1)?,
                 }
             }
             InstructionData::BinaryDest {
@@ -160,6 +156,7 @@ impl Executor {
                 self.advance_instruction_addr(id.kind().arity() + 1)?
             }
             InstructionData::Empty { .. } => {}
+            InstructionData::UnaryDest { .. } => {}
         }
         Ok(())
     }
@@ -218,6 +215,11 @@ mod test {
 
     const DAY2_MEMORY_1: [i32; 12] = [1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50];
     const DAY5_MEMORY_1: [i32; 5] = [1002, 4, 3, 4, 33];
+    const DAY5_COMPARE_TO_8: [i32; 47] = [
+        3, 21, 1008, 21, 8, 20, 1005, 20, 22, 107, 8, 21, 20, 1006, 20, 31, //
+        1106, 0, 36, 98, 0, 0, 1002, 21, 125, 20, 4, 20, 1105, 1, 46, 104, //
+        999, 1105, 1, 46, 1101, 1000, 1, 20, 4, 20, 1105, 1, 46, 98, 99,
+    ];
 
     #[rstest]
     #[case::positional_1(DAY2_MEMORY_1.to_vec(), 3500, 0)]
@@ -236,5 +238,17 @@ mod test {
         exec.apply_instruction(instr).unwrap();
         let got = exec.read_value_at(at_index).unwrap();
         assert_eq!(want, got);
+    }
+
+    #[rstest]
+    #[case::below_8(DAY5_COMPARE_TO_8.to_vec(), 7, 999)]
+    #[case::far_below_8(DAY5_COMPARE_TO_8.to_vec(), -5, 999)]
+    #[case::equal_8(DAY5_COMPARE_TO_8.to_vec(), 8, 1000)]
+    #[case::above_8(DAY5_COMPARE_TO_8.to_vec(), 9, 1001)]
+    #[case::far_above_8(DAY5_COMPARE_TO_8.to_vec(), 100, 1001)]
+    fn test_exec_run_output(#[case] program: Vec<i32>, #[case] input: i32, #[case] want: i32) {
+        let mut exec = Executor::new(Memory::new(program), Some(input));
+        exec.run_until_end(0).unwrap();
+        assert_eq!(Some(want), exec.output());
     }
 }

@@ -16,6 +16,7 @@ test year test_name:
 	bazel test //years/{{year}}:rust_{{year}}_lib_test \
 		--test_arg={{test_name}} \
 		--test_arg=--nocapture \
+		--test_timeout=2 \
 		--test_output=all
 
 
