@@ -1,189 +1,210 @@
-use crate::puter::PuterError;
+use crate::puter::{
+    PuterError,
+    instruction::{
+        EmptyKind, Instruction, InstructionData, OpCode, OpKind, Param, UnaryDestKind, UnaryKind,
+        param_kinds_from,
+    },
+    memory::Memory,
+};
 use anyhow::anyhow;
-use std::ops::{Add, Mul};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Instruction {
-    Sum(Params),
-    Mult(Params),
-    Input(usize),
-    Ouput(usize),
-    EndProgram,
-}
-
-impl TryFrom<&[usize]> for Instruction {
-    type Error = PuterError;
-
-    fn try_from(vals: &[usize]) -> Result<Self, Self::Error> {
-        let instr_type_val = vals[0];
-        match instr_type_val {
-            1 => {
-                let op_vals = Params::try_from(&vals[1..])?;
-                Ok(Instruction::Sum(op_vals))
-            }
-            2 => {
-                let op_vals = Params::try_from(&vals[1..])?;
-                Ok(Instruction::Mult(op_vals))
-            }
-            99 => Ok(Instruction::EndProgram),
-            _ => Err(PuterError::InvalidInstructionValue(instr_type_val)),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Params {
-    pub val_1: usize,
-    pub val_2: usize,
-    pub target_pos: usize,
-}
-
-impl TryFrom<&[usize]> for Params {
-    type Error = PuterError;
-
-    fn try_from(values: &[usize]) -> Result<Self, Self::Error> {
-        match values {
-            [val_1, val_2, target_pos] => Ok(Self {
-                val_1: *val_1,
-                val_2: *val_2,
-                target_pos: *target_pos,
-            }),
-            _ => Err(PuterError::InvalidParams(anyhow!(
-                "could not create Params from {values:?}"
-            ))),
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Executor {
-    pub memory: Vec<usize>,
+    memory: Memory,
     instruction_pointer: usize,
     input: Option<i32>,
     output: Option<i32>,
 }
 
 impl Executor {
-    pub fn new(mem_vals: Vec<usize>, input: Option<i32>) -> Executor {
+    pub fn new(memory: Memory, input: Option<i32>) -> Executor {
         Self {
-            memory: mem_vals,
+            memory,
             instruction_pointer: 0,
             input,
             output: None,
         }
     }
 
-    pub fn read_instruction_at(
-        &self,
-        instruction_index: usize,
-    ) -> Result<(Instruction, usize), PuterError> {
-        let instr_num = self
-            .memory
-            .get(instruction_index)
-            .ok_or(PuterError::NoValueAtMemoryIndex(instruction_index))?;
+    pub fn output(&self) -> Option<i32> {
+        self.output
+    }
 
-        let mut next_instruction_pointer = 0;
-        let instr_vals = match instr_num {
-            1 | 2 => {
-                next_instruction_pointer += instruction_index + 4;
-                self.read_values_at(instruction_index, instruction_index + 4)?
+    pub fn memory_state(&self) -> &Vec<i32> {
+        self.memory.state()
+    }
+
+    pub fn set_instruction_addr(&mut self, i: usize) -> Result<(), PuterError> {
+        match self.memory.check_addr(i) {
+            Ok(_) => {
+                if i > self.memory.len() {
+                    return Err(PuterError::TargetInstructionPositionOutOfMemoryBounds);
+                }
+                self.instruction_pointer = i;
+                Ok(())
             }
-            99 => return Ok((Instruction::EndProgram, instruction_index + 1)),
-            _ => unreachable!(),
-        };
-
-        match Instruction::try_from(instr_vals.as_slice()) {
-            Ok(i) => Ok((i, next_instruction_pointer)),
-            Err(e) => Err(e),
+            Err(e) => Err(PuterError::MemoryError(e)),
         }
     }
 
-    pub fn set_value_at(&mut self, pos: usize, val: usize) -> Result<(), PuterError> {
-        let mem_val = self
+    pub fn advance_instruction_addr(&mut self, places: usize) -> Result<(), PuterError> {
+        let curr_addr = self.instruction_pointer;
+        match self.memory.check_addr(curr_addr) {
+            Ok(_) => {
+                let target_addr = curr_addr + places;
+                if target_addr > self.memory.len() {
+                    return Err(PuterError::TargetInstructionPositionOutOfMemoryBounds);
+                }
+                self.instruction_pointer = curr_addr + places;
+                Ok(())
+            }
+            Err(e) => Err(PuterError::MemoryError(e)),
+        }
+    }
+
+    pub fn read_instruction_at(&self, instruction_index: usize) -> Result<Instruction, PuterError> {
+        let op_code_val = self.memory.read_value_at(instruction_index)?;
+
+        let op_code_val =
+            u32::try_from(op_code_val).map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?;
+        let op_code = OpCode::try_from(op_code_val)?;
+        let instr_vals = self
             .memory
-            .get_mut(pos)
-            .ok_or(PuterError::NoValueAtMemoryIndex(pos))?;
-        *mem_val = val;
+            .read_values_from(instruction_index, instruction_index + 1 + op_code.arity())?;
+
+        Ok(Instruction::try_from(instr_vals.as_slice())?)
+    }
+
+    pub fn read_id_at(&self, instruction_index: usize) -> Result<InstructionData, PuterError> {
+        let op_code_full = self.memory.read_value_at(instruction_index)?;
+        let op_code_val =
+            u32::try_from(op_code_full).map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?;
+
+        let op_kind = OpKind::try_from(&op_code_val)?;
+        let param_kinds = param_kinds_from(&op_code_val)?;
+
+        let end_mem_index = match op_kind {
+            OpKind::Empty(_) => {
+                return Ok(InstructionData::Empty {
+                    op: EmptyKind::EndProgram,
+                });
+            }
+            ref other => other.arity() + instruction_index + 1,
+        };
+
+        let mem_vals = self
+            .memory
+            .read_values_from(instruction_index + 1, end_mem_index)?;
+
+        let params = param_kinds
+            .into_iter()
+            .zip(mem_vals.iter().copied())
+            .map(Param::try_from)
+            .collect::<Result<Vec<Param>, _>>()?;
+
+        Ok(InstructionData::try_from((op_kind, params.as_slice()))?)
+    }
+
+    pub fn set_value_at(&mut self, pos: usize, val: i32) -> Result<(), PuterError> {
+        self.memory.set_value_at(pos, val)?;
+        Ok(())
+    }
+
+    pub fn apply_id(&mut self, id: InstructionData) -> Result<(), PuterError> {
+        match id {
+            InstructionData::Unary { op, value } => {
+                let i = match value {
+                    Param::Positional(i) => i,
+                    Param::Immediate(i) => {
+                        u32::try_from(i).map_err(|e| PuterError::Uncategorized(anyhow!("{e}")))?
+                    }
+                };
+
+                let input = self
+                    .input
+                    .ok_or_else(|| PuterError::InputInstructionReceivedWithoutInput)?;
+                match op {
+                    UnaryKind::SetInput => {
+                        self.memory.set_value_at(i as usize, input)?;
+                        self.advance_instruction_addr(id.kind().arity() + 1)?
+                    }
+                    UnaryKind::Output => {
+                        let val = self.memory.read_value_at(i as usize)?;
+                        self.output = Some(val);
+                        self.advance_instruction_addr(id.kind().arity() + 1)?
+                    }
+                }
+            }
+            InstructionData::UnaryDest {
+                op,
+                value,
+                dest_reg,
+            } => {
+                let v1 = self.memory.resolve(value)?;
+                let should_jump = v1.ne(&0);
+                match (should_jump, op) {
+                    (true, UnaryDestKind::JumpIfTrue) => self.set_instruction_addr(dest_reg)?,
+                    (false, UnaryDestKind::JumpIfFalse) => self.set_instruction_addr(dest_reg)?,
+                    _ => {}
+                }
+            }
+            InstructionData::BinaryDest {
+                op,
+                values,
+                dest_reg,
+            } => {
+                let v1 = self.memory.resolve(values[0])?;
+                let v2 = self.memory.resolve(values[1])?;
+                let val = op.apply(v1, v2);
+                self.memory.set_value_at(dest_reg, val)?;
+                self.advance_instruction_addr(id.kind().arity() + 1)?
+            }
+            InstructionData::Empty { .. } => {}
+        }
         Ok(())
     }
 
     pub fn apply_instruction(&mut self, instr: Instruction) -> Result<(), PuterError> {
-        let (new_val, target_pos) = match instr {
-            Instruction::Sum(op_vals) => {
-                let val_1 = self.read_value_at(op_vals.val_1)?;
-                let val_2 = self.read_value_at(op_vals.val_2)?;
-                (val_1.add(val_2), op_vals.target_pos)
+        let _ = match instr {
+            Instruction::Add { p1, p2, dest_reg } => self.memory.add(p1, p2, dest_reg),
+            Instruction::Multiply { p1, p2, dest_reg } => self.memory.prod(p1, p2, dest_reg),
+            Instruction::EndProgram => Ok(()),
+            Instruction::SetInput { p1 } => {
+                let input = self
+                    .input
+                    .ok_or_else(|| PuterError::InputInstructionReceivedWithoutInput)?;
+                Ok(self.memory.set_value_at(p1, input)?)
             }
-            Instruction::Mult(op_vals) => {
-                let val_1 = self.read_value_at(op_vals.val_1)?;
-                let val_2 = self.read_value_at(op_vals.val_2)?;
-                (val_1.mul(val_2), op_vals.target_pos)
+            Instruction::Output { p1 } => {
+                let output = self.memory.read_value_at(p1)?;
+                self.output = Some(output);
+                Ok(())
             }
-            Instruction::EndProgram => return Ok(()),
             _ => todo!(),
         };
-
-        let target_val = self
-            .memory
-            .get_mut(target_pos)
-            .ok_or(PuterError::NoValueAtMemoryIndex(target_pos))?;
-
-        *target_val = new_val;
 
         Ok(())
     }
 
-    pub fn read_and_apply_instrution(
-        &mut self,
-        instruction_index: usize,
-    ) -> Result<usize, PuterError> {
-        let (instr, next_pos) = self.read_instruction_at(instruction_index)?;
-        self.apply_instruction(instr)?;
-        Ok(next_pos)
+    pub fn read_value_at(&self, index: usize) -> Result<i32, PuterError> {
+        Ok(self.memory.read_value_at(index)?)
     }
 
-    pub fn read_value_at(&self, index: usize) -> Result<usize, PuterError> {
-        Ok(self
-            .memory
-            .get(index)
-            .copied()
-            .ok_or(PuterError::NoValuesAtMemoryRange))?
+    pub fn read_values_from(&self, begin: usize, end: usize) -> Result<Vec<i32>, PuterError> {
+        Ok(self.memory.read_values_from(begin, end)?)
     }
 
-    pub fn read_values_at(&self, begin: usize, end: usize) -> Result<Vec<usize>, PuterError> {
-        Ok((begin..end)
-            .into_iter()
-            .map(|i| self.memory.get(i).copied())
-            .collect::<Option<_>>()
-            .ok_or(PuterError::NoValuesAtMemoryRange))?
-    }
-
-    pub fn run_until_end(
-        &mut self,
-        start_pos: usize,
-        input: Option<usize>,
-    ) -> Result<(), PuterError> {
+    pub fn run_until_end(&mut self, start_pos: usize) -> Result<(), PuterError> {
         self.instruction_pointer = start_pos;
 
-        if let Some(i) = input {
-            let (instr, next_pos) = self.read_instruction_at(self.instruction_pointer)?;
-            if let Instruction::Input(target_pos) = instr {
-                self.set_value_at(target_pos, i)?;
-            } else {
-                return Err(PuterError::InputProvidedButNotFirstInstruction);
-            }
-            self.instruction_pointer = next_pos;
-        }
-
         while self.instruction_pointer <= self.memory.len() {
-            let (instr, next_pos) = self.read_instruction_at(self.instruction_pointer)?;
-
-            if let Instruction::EndProgram = instr {
-                return Ok(());
+            let id = self.read_id_at(self.instruction_pointer)?;
+            if let InstructionData::Empty { op } = id {
+                match op {
+                    EmptyKind::EndProgram => return Ok(()),
+                }
             }
-
-            self.apply_instruction(instr)?;
-            self.instruction_pointer = next_pos;
+            self.apply_id(id)?;
         }
 
         unreachable!()
@@ -193,67 +214,27 @@ impl Executor {
 #[cfg(test)]
 mod test {
     use super::*;
+    use rstest::rstest;
 
-    const INSTR_1: Instruction = Instruction::Sum(Params {
-        val_1: 9,
-        val_2: 10,
-        target_pos: 3,
-    });
+    const DAY2_MEMORY_1: [i32; 12] = [1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50];
+    const DAY5_MEMORY_1: [i32; 5] = [1002, 4, 3, 4, 33];
 
-    fn simple_exec() -> Executor {
-        Executor::new(vec![0, 0, 2, 3], None)
+    #[rstest]
+    #[case::positional_1(DAY2_MEMORY_1.to_vec(), 3500, 0)]
+    fn test_exec_run_full(#[case] program: Vec<i32>, #[case] want: i32, #[case] at_index: usize) {
+        let mut exec = Executor::new(Memory::new(program), None);
+        exec.run_until_end(at_index).unwrap();
+        let got = exec.read_value_at(at_index).unwrap();
+        assert_eq!(want, got);
     }
 
-    fn full_exec() -> Executor {
-        Executor::new(vec![1, 9, 10, 3, 2, 3, 11, 0, 99, 30, 40, 50], None)
-    }
-
-    const FULL_EXEC_OUTPUT: [usize; 12] = [3500, 9, 10, 70, 2, 3, 11, 0, 99, 30, 40, 50];
-
-    #[test]
-    fn test_execute_add() {
-        let mut exec = simple_exec();
-        let op_vals = Params {
-            val_1: 2,
-            val_2: 3,
-            target_pos: 0,
-        };
-
-        exec.apply_instruction(Instruction::Sum(op_vals))
-            .expect("should apply");
-
-        let add_val = exec.read_value_at(0).expect("should get value");
-
-        assert_eq!(add_val, 5);
-
-        exec.apply_instruction(Instruction::Mult(op_vals))
-            .expect("should apply");
-
-        let mult_val = exec.read_value_at(0).expect("should get value");
-
-        assert_eq!(mult_val, 6);
-    }
-
-    #[test]
-    fn test_read_and_apply_instruction() {
-        let mut exec = full_exec();
-
-        let (instr_1, next_pos) = exec.read_instruction_at(0).expect("expected instruction");
-        assert_eq!(instr_1, INSTR_1);
-        assert_eq!(next_pos, 4);
-
-        exec.apply_instruction(instr_1)
-            .expect("expected apply success");
-
-        let new_val = exec.read_value_at(3).expect("couldn't get new val");
-        assert_eq!(new_val, 70);
-    }
-
-    #[test]
-    fn test_run_until_end() {
-        let mut exec = full_exec();
-        exec.run_until_end(0, None).expect("puter should run");
-
-        assert_eq!(exec.memory, FULL_EXEC_OUTPUT);
+    #[rstest]
+    #[case::immediate_1(DAY5_MEMORY_1.to_vec(), 99, 4)]
+    fn test_exec_run_single(#[case] program: Vec<i32>, #[case] want: i32, #[case] at_index: usize) {
+        let mut exec = Executor::new(Memory::new(program), None);
+        let instr = exec.read_instruction_at(0).unwrap();
+        exec.apply_instruction(instr).unwrap();
+        let got = exec.read_value_at(at_index).unwrap();
+        assert_eq!(want, got);
     }
 }
